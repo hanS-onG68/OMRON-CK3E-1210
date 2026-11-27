@@ -262,9 +262,11 @@ class HexagonSensorVisualizer(QMainWindow):
         """创建颜色条"""
         colorbar = pg.ColorBarItem(
             colorMap=self.current_colormap,
-            orientation='vertical',
+            orientation='vertical',  # vertical=垂直方向
+            values=(0, 1),           # 色条显示的数值范围，决定刻度标签
             label='传感器数值',
-            limits=(-color_value, color_value)
+            limits=(-color_value, color_value),  # 限制用户交互拖拽的范围
+            interactive=False                    # 不需要用户拖拽调色条范围，关掉可避免误操作
         )
         return colorbar
     
@@ -684,7 +686,7 @@ class HexagonSensorVisualizer(QMainWindow):
 
         self.normalized[:, self.radial_mask]  = (self.radial_sensor_data  + 100) / 200
         self.normalized[:, ~self.radial_mask] = (self.axial_sensor_data + 20)  / 40
-        self.normalized = np.clip(self.normalized, 0.0, 1.0)  # 裁剪到 [0,1] 防止越界（mapToQColor 对越界值行为不确定）
+        self.normalized = np.clip(self.normalized, 0.0, 1.0, out=self.normalized)  # 裁剪到 [0,1] 防止越界（mapToQColor 对越界值行为不确定）
 
         colors_flat = self.current_colormap.map(self.normalized.ravel(), mode='qcolor')
         self.sensor_position_colors.flat[:] = colors_flat
