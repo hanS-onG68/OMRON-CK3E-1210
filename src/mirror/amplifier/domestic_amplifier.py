@@ -4,7 +4,7 @@ import atexit
 from datetime import datetime
 import subprocess
 from typing import Optional, Dict
-import asyncio
+import asyncio, logging
 from pymodbus.constants import Endian
 from pymodbus.payload import BinaryPayloadDecoder
 
@@ -20,7 +20,7 @@ class Amplifier:  # 国产放大器
         self.timeout = timeout
         self.retries = retries
         self.slave_id = slave_id
-        self.logger = get_ocs_logger(f"Amplifier_{self.host}")  # 每个设备一个独立的logger实例
+        self.logger = get_ocs_logger(name=f"Amplifier_{self.host}", file_level=logging.ERROR)  # 每个设备一个独立的logger实例
 
     async def connect(self) -> None:
         """异步建立Modbus TCP连接"""

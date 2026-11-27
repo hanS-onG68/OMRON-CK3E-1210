@@ -1,4 +1,4 @@
-import struct
+import struct, logging
 from multiprocessing import shared_memory, Event
 from mirror.mirror_control.config import (AMP_DATA_BYTES, DATA_BUFF_BYTES, SENSORS_PER_AMP)
 from mirror.ocs_utils import get_ocs_logger, PeriodicTimer
@@ -16,7 +16,7 @@ _AMP_FACTORY = {
 
 async def collector(amp_info:str, amp_id:int, shm_name:str, stop_event:Event, start_time:float, *, interval:float=2.0, data_rate:float=1.0, debug=False, is_domestic:bool = True):   # 单独的* 强制后续参数必须用关键字传递
     """单个Amplifier的子进程执行函数"""
-    logger = get_ocs_logger(name=f"{amp_info}", debug=debug)
+    logger = get_ocs_logger(name=f"{amp_info}", file_level=logging.INFO)
     amplifier = _AMP_FACTORY[is_domestic](amp_info, amp_id, data_rate)
     try:
         await amplifier.connect()

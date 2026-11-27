@@ -1,5 +1,5 @@
 """子镜闭环控制模块"""
-import asyncio, time, atexit
+import asyncio, time, atexit, logging
 from datetime import datetime
 from multiprocessing import Process, Event
 from multiprocessing.shared_memory import SharedMemory
@@ -27,7 +27,7 @@ class MirrorsController:
     Target:Optional[np.ndarray] = None       # 力维持目标值，由上层提供(主动光学/查表)
     def __init__(self, debug=False, is_domestic:bool = True):
         self.debug = debug
-        self.logger = get_ocs_logger(name="MIRRORS")
+        self.logger = get_ocs_logger(name="MIRRORS", file_level=logging.INFO)
         self.is_domestic = is_domestic       # 区分是国产的放大器还是进口的放大器，True表示国产，False表示进口
         self._cmds_history = deque()  # 存储（timestamp，is_empty）
         self._cmds_window = 60.0      # 60秒的时间窗口
@@ -197,7 +197,7 @@ class MirrorsController:
                 Error = MirrorsController.Target - self.Force
                 raw = Error * self.K_p
                  
-                 # # 严格条件筛选
+                # 严格条件筛选
                 valid_mask = (
                         self.Available &
                         self.is_loop_control_enabled &

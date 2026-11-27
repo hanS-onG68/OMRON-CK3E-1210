@@ -45,15 +45,15 @@ class OCS_Logger(logging.Logger):
     """日志记录器类"""
     FORMATTER = logging.Formatter('%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 
-    def __init__(self, name:str, debug:bool=False):
-        level = logging.DEBUG if debug else logging.INFO
-        super().__init__(name=name, level=level)
+    def __init__(self, name:str, file_level:int=None):
+        super().__init__(name=name, level=logging.DEBUG)
 
         if self.handlers:
             return  # 避免重复添加处理器
 
+        file_level = logging.ERROR if file_level is None else file_level    # 默认文件日志级别为 ERROR
         stream_handler = logging.StreamHandler()
-        stream_handler.setLevel(level)
+        stream_handler.setLevel(logging.INFO)      # 控制台日志级别
         stream_handler.setFormatter(
             ColoredFormatter(
                 fmt='[%(asctime)s] [%(levelname)s] [%(module)s: %(funcName)s: %(lineno)d] %(message)s',  # 时间戳、日志级别、模块名 + 函数名 + 行号、日志消息
@@ -63,48 +63,64 @@ class OCS_Logger(logging.Logger):
         self.addHandler(stream_handler)
         
         if multiprocessing.current_process().name == "MainProcess":
-            self._setup_main_process_file_handler(name, level)
+            self._setup_main_process_file_handler(name, file_level)
         else:
-            self._setup_worker_file_handler(level)
+            self._setup_worker_file_handler(file_level)
 
 
-    def _setup_main_process_file_handler(self, name:str, level):
+    def _setup_main_process_file_handler(self, name:str, file_level:int):
         """主进程文件日志处理: 优先尝试队列监听，失败则降级为直接写文件"""
         global _log_listener
         
         # listener 已启动：直接复用队列，不 new 文件句柄
         if _log_listener is not None:
             qh = logging.handlers.QueueHandler(_log_queue)
-            qh.setLevel(level)
+            qh.setLevel(file_level)
             self.addHandler(qh)
             return
         
         file_handler = logging.FileHandler(name+".log", encoding='utf-8')
-        file_handler.setLevel(level)
+        file_handler.setLevel(file_level)
         file_handler.setFormatter(self.FORMATTER)
+
+        import os
+        try:
+            os.chmod(name+".log", 0o640)
+        except OSError:
+            pass
+
         _start_listener_if_needed(file_handler)
         if _log_queue is not None:
             qh = logging.handlers.QueueHandler(_log_queue)
-            qh.setLevel(level)
+            qh.setLevel(file_level)
             self.addHandler(qh)
         else:
             self.addHandler(file_handler)
 
-    def _setup_worker_file_handler(self, level):
+    def _setup_worker_file_handler(self, file_level:int):
         global _log_queue
 
         start = time.time()
         while _log_queue is None:
             if time.time() - start > 10:
-                raise RuntimeError("日志队列未初始化：请在 fork 子进程前先创建一次 OCS_Logger")
+                # 队列未就绪：降级为只写 stderr，绝不直接写日志文件，避免多进程争抢同一文件导致日志交错/损坏
+                import sys
+                sh = logging.StreamHandler(sys.stderr)
+                sh.setLevel(file_level)
+                sh.setFormatter(ColoredFormatter(
+                    fmt='[%(asctime)s] [%(levelname)s] [%(module)s: %(funcName)s: %(lineno)d] %(message)s',
+                    datefmt='%Y-%m-%d %H:%M:%S'
+                ))
+                self.addHandler(sh)
+                return
             time.sleep(0.1)
         handler = logging.handlers.QueueHandler(_log_queue)
-        handler.setLevel(level)
+        handler.setLevel(file_level)
         self.addHandler(handler)
 
 
 _ocs_loggers = {}                              
-def get_ocs_logger(name:str, debug=False, truncate: bool = False):         
+def get_ocs_logger(name:str, truncate: bool = False, file_level: int = None):         
     """获取全局唯一的 OCS_Logger 实例。
     truncate=True 时，在首次创建该 name 的 logger 前清空其日志文件。
     注意：只有该 name 是"第一个"创建时文件才叫 name.log;
@@ -116,7 +132,7 @@ def get_ocs_logger(name:str, debug=False, truncate: bool = False):
             log_path = f"{name}.log"
             if os.path.exists(log_path):
                 open(log_path, "w", encoding="utf-8").close()
-        _ocs_loggers[name] = OCS_Logger(name, debug)
+        _ocs_loggers[name] = OCS_Logger(name, file_level)
     return _ocs_loggers[name]
 ############################################## ocs_logger ####################################################
 

@@ -25,7 +25,7 @@ class HexagonSensorVisualizer(QMainWindow):
         self.close_future = None  # 用于在窗口关闭时触发的Future对象
         
         # 几何参数：对边距离2米
-        self.flat_to_flat = 0.5                          # 对边距离
+        self.flat_to_flat = 1                          # 对边距离
         self.side_length = self.flat_to_flat / np.sqrt(3)   # 边长 ≈ 1.1547米
         
         self.hexagon_centers = self.calculate_hexagon_centers()            # 各个子镜的中心位置（x,y) - 蜂巢紧密排列
@@ -41,10 +41,14 @@ class HexagonSensorVisualizer(QMainWindow):
         self.std_label = None
         self.cmap_combo = None
         self.filter_check = None
-        self.filter_enabled = False
-        self.threshold_slider = None
-        self.threshold = 80
-        self.threshold_label = None
+        self.is_check_over_limit_sensor = False   # 是否筛选超限传感器
+        self.radial_threshold_slider = None
+        self.axial_threshold_slider = None
+        self.radial_threshold = 80
+        self.axial_threshold = 20
+        self.radial_threshold_label = None
+        self.axial_threshold_label = None
+        self.response_func_dialog = None
         
         # 性能优化：预创建对象池
         self.connection_lines = []
@@ -53,8 +57,13 @@ class HexagonSensorVisualizer(QMainWindow):
         # 分子镜统计标签
         self.mirror_stats_labels = []
         self.mir_enabled = np.full(shape=self.mirror_count, fill_value=False)   # 用于存储每个边缘子镜的启用状态
-        self.mir_check = np.empty(shape=self.mirror_count, dtype=object)     # 用于存储每个边缘子镜的复选框
-        self.visible_mask = np.full(shape=(self.mirror_count, self.actuators_per_mirror), fill_value=False)   # 用于存储每个边缘子镜的可见性状态,默认都不可见
+        self.mir_check = np.empty(shape=self.mirror_count, dtype=object)        # 用于存储每个边缘子镜的复选框
+        self.mirror_visible = np.full(shape=(self.mirror_count, self.actuators_per_mirror), fill_value=False)   # 用于存储每个边缘子镜的可见性状态, 默认都不可见
+        self.visibles = np.full(shape=(self.mirror_count, self.actuators_per_mirror), fill_value=False)         # 用于存储每个促动器的可见性状态, 默认都不可见
+        self.mir_loop_control_check = np.empty(shape=self.mirror_count, dtype=object)        # 用于存储每个边缘子镜的闭环控制复选框
+        self.mir_loop_control_enabled = np.full(shape=self.mirror_count, fill_value=False)   # 用于存储每个边缘子镜的闭环控制状态
+        self.check_act = np.empty(shape=(self.mirror_count, self.actuators_per_mirror), dtype=object)   # 用于存储每个边缘子镜的25个促动器
+        self.force_edit = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)        # 用于存储每个边缘子镜的25个促动器对应的力输入框
     
 
         # 当前颜色映射
@@ -122,9 +131,8 @@ class HexagonSensorVisualizer(QMainWindow):
         angles = np.linspace(0, 2*np.pi, 13)[:-1]  # 12个等分角度=2π/12=30°：0、30、60、90、120、150、180、210、240、270、300、330
         
         # 传感器到六边形中心的距离（内圈和外圈）
-        inner_radius = self.side_length * 0.50  # 内圈半径
-        outer_radius = self.side_length * 0.70  # 外圈半径 0.75
-        radius = self.side_length * 0.60  # 外圈半径 0.75
+        inner_radius = self.side_length * 0.46  # 内圈半径
+        outer_radius = self.side_length * 0.75  # 外圈半径 0.75
         
         # 只计算周围6个子镜的传感器（中心镜不部署传感器）
         for center_idx, (cx, cy) in enumerate(centers):
@@ -132,17 +140,12 @@ class HexagonSensorVisualizer(QMainWindow):
                 continue
             positions[center_idx-1].append((cx, cy))
             for i, angle in enumerate(angles):
-                # x1 = cx + inner_radius * np.cos(angle)
-                # y1 = cy + inner_radius * np.sin(angle)
-                # x2 = cx + outer_radius * np.cos(angle)
-                # y2 = cy + outer_radius * np.sin(angle)
-                x1 = cx + radius * np.cos(angle)+0.01
-                y1 = cy + radius * np.sin(angle)
-                x2 = cx + radius * np.cos(angle)-0.01
-                y2 = cy + radius * np.sin(angle)
+                x1 = cx + inner_radius * np.cos(angle)
+                y1 = cy + inner_radius * np.sin(angle)
+                x2 = cx + outer_radius * np.cos(angle)
+                y2 = cy + outer_radius * np.sin(angle)
                 positions[center_idx-1].append((x2, y2))   # 外圈：奇数下标
                 positions[center_idx-1].append((x1, y1))   # 内圈：偶数下标
-                
         return positions  
         # 一个子镜的25个传感器：
                 #self.sensor_positions:    0     1     2    3     4     5    6     7    8     9    10    11    12   13    14   15    16    17   18    19    20   21    22   23    24 
@@ -190,36 +193,46 @@ class HexagonSensorVisualizer(QMainWindow):
         plot_widget.setBackground('#0f0f0f')
         
         # 创建主绘图区域
-        self.main_plot = plot_widget.addPlot(title="传感器分布图", row=0, col=0)
+        self.main_plot = plot_widget.addPlot(row=0, col=0)
         self.main_plot.setAspectLocked(True)
-        self.main_plot.setLabel('left', 'Y坐标 (米)')
-        self.main_plot.setLabel('bottom', 'X坐标 (米)')
+        # self.main_plot.setLabel('left', 'Y坐标 (米)')
+        # self.main_plot.setLabel('bottom', 'X坐标 (米)')
         
         # 设置视图范围
-        self.main_plot.setXRange(-3.0, 3.0)
-        self.main_plot.setYRange(-3.0, 3.0)
+        # self.main_plot.setXRange(-3.0, 3.0)
+        # self.main_plot.setYRange(-3.0, 3.0)
+        self.main_plot.hideAxis('left')    # 隐藏左侧Y轴标尺
+        self.main_plot.hideAxis('bottom')  # 隐藏下方X轴标尺
         
         # 绘制六边形网格
         self.draw_hexagon_grid()
         
         # 创建散点图项（传感器点） # 性能优化：预创建散点图项对象池
-        self.scatter_plot = pg.ScatterPlotItem(
+        self.sensor_position_points = pg.ScatterPlotItem(
             pos=self.sensor_positions.reshape(-1, 2),  # 将二维数组展平为N x 2的形状
-            size=20,
-            pen=pg.mkPen('#ffffff', width=2.5),
+            size=16,
+            pen=pg.mkPen('#ffffff', width=1.5),
+            # pen=pg.mkPen(None),
             brush=pg.mkBrush(255, 255, 255, 180),
-            pxMode=True
+            # symbol='s',  # 方形
+            pxMode=True # False：size 的单位是图表数据坐标。当你放大图表时，点会跟着变得巨大；缩小时点会变小。
         )
         # 创建散点图项（电机是否故障） # 性能优化：预创建散点图项对象池
-        self.scatter_plot_motor_status = pg.ScatterPlotItem(
+        self.motor_status_points = pg.ScatterPlotItem(
             pos=self.sensor_positions.reshape(-1, 2),  # 将二维数组展平为N x 2的形状
-            size=10,
-            pen=pg.mkPen(None),  # 无边框
+            size=12,
+            # pen=pg.mkPen(None),  # 无边框
+            pen=pg.mkPen('#333333', width=.5),
             brush=pg.mkBrush(0, 255, 0),  # 填充绿色
-            pxMode=True
+            # offset=(20000, 0),  # ★ 黑科技：整个散点图向右平移 18 个屏幕像素
+            # symbol='s'
+            pxMode=True # true:size 的单位是屏幕像素。不管你怎么放大缩小图表，这个绿点的大小在屏幕上永远不变。
         )
-        self.main_plot.addItem(self.scatter_plot)
-        self.main_plot.addItem(self.scatter_plot_motor_status)
+        # transform = QTransform()
+        # transform.translate(0.05, 0) 
+        # self.motor_status_points.points().setTransform(transform)
+        self.main_plot.addItem(self.sensor_position_points)
+        self.main_plot.addItem(self.motor_status_points)
         
         # 颜色条
         self.colorbar = self.create_colorbar()
@@ -242,13 +255,13 @@ class HexagonSensorVisualizer(QMainWindow):
             self.main_plot.setXRange(*self.initial_view_range['x_range'])
             self.main_plot.setYRange(*self.initial_view_range['y_range'])
     
-    def create_colorbar(self) -> pg.ColorBarItem:
+    def create_colorbar(self, color_value = 100) -> pg.ColorBarItem:
         """创建颜色条"""
         colorbar = pg.ColorBarItem(
             colorMap=self.current_colormap,
             orientation='vertical',
             label='传感器数值',
-            limits=(0, 100)
+            limits=(-color_value, color_value)
         )
         return colorbar
     
@@ -275,8 +288,8 @@ class HexagonSensorVisualizer(QMainWindow):
             if idx == 0:
                 # 绘制圆形
                 angles = np.linspace(0, 2*np.pi, 100)
-                circle_x = cx + 0.1 * np.cos(angles)
-                circle_y = cy + 0.1 * np.sin(angles)
+                circle_x = cx + 0.3 * np.cos(angles)
+                circle_y = cy + 0.3 * np.sin(angles)
                 
                 circle = pg.PlotDataItem(
                     circle_x, circle_y,
@@ -289,7 +302,7 @@ class HexagonSensorVisualizer(QMainWindow):
                 # 添加圆形中心标签
                 circle_text = pg.TextItem(f"子镜{idx}", color='#ffaa00', anchor=(0.5, 0.5))
                 circle_text.setPos(cx, cy)
-                circle_text.setFont(QFont('Arial', 14))
+                circle_text.setFont(QFont('Arial', 12))
                 self.main_plot.addItem(circle_text)
                 self.hexagon_items.append(circle_text)
                 continue  # 跳过中心镜的六边形绘制
@@ -308,8 +321,8 @@ class HexagonSensorVisualizer(QMainWindow):
             
             # 添加六边形中心标签
             text = pg.TextItem(f"子镜{idx}", color='#4CAF50', anchor=(0.5, 1.5))
-            text.setPos(cx, cy+0.08)
-            text.setFont(QFont('Arial', 15))
+            text.setPos(cx, cy+0.01)
+            text.setFont(QFont('Arial', 12))
             self.main_plot.addItem(text)
             self.hexagon_items.append(text)
     
@@ -401,18 +414,28 @@ class HexagonSensorVisualizer(QMainWindow):
         self.filter_check.stateChanged.connect(self.update_visualization)
         filter_layout.addWidget(self.filter_check)
         
-        threshold_layout = QHBoxLayout()
-        threshold_layout.addWidget(QLabel("阈值:"))
-        self.threshold_slider = QSlider(Qt.Horizontal)
-        self.threshold_slider.setRange(0, 100)
-        self.threshold_slider.setValue(80)
-        self.threshold_slider.valueChanged.connect(self.update_visualization)
-        threshold_layout.addWidget(self.threshold_slider)
-        self.threshold_label = QLabel("80")
-        threshold_layout.addWidget(self.threshold_label)
-        filter_layout.addLayout(threshold_layout)
+        radial_threshold_layout = QHBoxLayout()
+        radial_threshold_layout.addWidget(QLabel("Radial Actuator Threshold:"))
+        self.radial_threshold_slider = QSlider(Qt.Horizontal)
+        self.radial_threshold_slider.setRange(0, 100)
+        self.radial_threshold_slider.setValue(80)
+        self.radial_threshold_slider.valueChanged.connect(self.update_visualization)
+        radial_threshold_layout.addWidget(self.radial_threshold_slider)
+        self.radial_threshold_label = QLabel("80")
+        radial_threshold_layout.addWidget(self.radial_threshold_label)
+        filter_layout.addLayout(radial_threshold_layout)
 
-        # 调测使用
+        axial_threshold_layout = QHBoxLayout()
+        axial_threshold_layout.addWidget(QLabel("Axial Actuator Threshold:"))
+        self.axial_threshold_slider = QSlider(Qt.Horizontal)
+        self.axial_threshold_slider.setRange(0, 50)
+        self.axial_threshold_slider.setValue(20)
+        self.axial_threshold_slider.valueChanged.connect(self.update_visualization)
+        axial_threshold_layout.addWidget(self.axial_threshold_slider)
+        self.axial_threshold_label = QLabel("20")
+        axial_threshold_layout.addWidget(self.axial_threshold_label)
+        filter_layout.addLayout(axial_threshold_layout)
+
         mir_sub_layout = QGridLayout()
         mir_sub_layout.addWidget(QLabel("要显示的子镜:"), 0, 0, 1, 3)
         for mir_idx in range(self.mirror_count):
@@ -420,6 +443,14 @@ class HexagonSensorVisualizer(QMainWindow):
             self.mir_check[mir_idx].stateChanged.connect(self.update_visualization)
             mir_sub_layout.addWidget(self.mir_check[mir_idx], mir_idx // 3 + 1, mir_idx % 3)
         filter_layout.addLayout(mir_sub_layout)
+
+        mir_loop_control_layout = QGridLayout()
+        mir_loop_control_layout.addWidget(QLabel("要闭环控制的子镜:"), 0, 0, 1, 3)
+        for mir_idx in range(self.mirror_count):
+            self.mir_loop_control_check[mir_idx] = QCheckBox(f"子镜{mir_idx+1}")
+            self.mir_loop_control_check[mir_idx].stateChanged.connect(self.update_visualization)
+            mir_loop_control_layout.addWidget(self.mir_loop_control_check[mir_idx], mir_idx // 3 + 1, mir_idx % 3)
+        filter_layout.addLayout(mir_loop_control_layout)
 
     
         filter_group.setLayout(filter_layout)
@@ -488,7 +519,7 @@ class HexagonSensorVisualizer(QMainWindow):
         btn_layout = QVBoxLayout()
         
         self.test_matrix_btn = QPushButton("系统响应矩阵测试")
-        self.test_matrix_btn.clicked.connect(self.test_matrix)
+        self.test_matrix_btn.clicked.connect(self.response_function_matrix)
         btn_layout.addWidget(self.test_matrix_btn)
         
         self.start_btn = QPushButton("开始模拟")
@@ -567,118 +598,163 @@ class HexagonSensorVisualizer(QMainWindow):
         if self.cmap_combo is None:
             return
         
-        self.threshold = 80
-        if self.threshold_slider:
-            self.threshold = self.threshold_slider.value()
-            if self.threshold_label:
-                self.threshold_label.setText(str(self.threshold))
+        self.radial_threshold = 80
+        if self.radial_threshold_slider:
+            self.radial_threshold = self.radial_threshold_slider.value()
+            if self.radial_threshold_label:
+                self.radial_threshold_label.setText(str(self.radial_threshold))
+        self.axial_threshold = 20
+        if self.axial_threshold_slider:
+            self.axial_threshold = self.axial_threshold_slider.value()
+            if self.axial_threshold_label:
+                self.axial_threshold_label.setText(str(self.axial_threshold))
         
-        self.filter_enabled = False
-        if self.filter_check:  # 异常传感器的复选框是否创建成功
-            self.filter_enabled = self.filter_check.isChecked()
+        self.is_check_over_limit_sensor = False
+        if self.filter_check:  # 超限传感器的复选框是否创建成功
+            self.is_check_over_limit_sensor = self.filter_check.isChecked()
 
         for mir_idx in range(self.mirror_count):
             if self.mir_check[mir_idx]:
                 self.mir_enabled[mir_idx] = self.mir_check[mir_idx].isChecked()
-                self.visible_mask[mir_idx] = self.mir_enabled[mir_idx]
+                self.mirror_visible[mir_idx] = self.mir_enabled[mir_idx]
+            if self.mir_loop_control_check[mir_idx]:
+                self.mir_loop_control_enabled[mir_idx] = self.mir_loop_control_check[mir_idx].isChecked() and self.mir_enabled[mir_idx]  # 仅当子镜被选中时，才允许该子镜的所有传感器参与闭环控制
 
     def initialize_scatter_textItem(self):
         """初始化传感器数值文本项"""
-        self.current_text_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)  # 用于显示传感器数值的文本项
-        self.current_change_val_text_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)  # 用于显示差值的文本项
-        self.current_motor_id_text_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)  # 用于显示电机编号的文本项
+        self.sensor_reading_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)  # 用于显示传感器数值的文本项
+        self.change_val_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)      # 用于显示差值的文本项
+        self.motor_id_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)        # 用于显示电机编号的文本项
         sensor_positions = self.sensor_positions.reshape(-1, 2)  # 展平为150 x 2的形状
+        # self.sensor_position_points = self.sensor_position_points.points()
+        # self.motor_status_points.points() = self.motor_status_points.points().points()
+
         for idx, (x, y) in enumerate(sensor_positions):
             i, j = idx // self.actuators_per_mirror, idx % self.actuators_per_mirror   # i表示镜子id, j表示传感器相对该子镜的编号, i*25+j就是传感器的物理位置，对应文件setting/Actuator_Mapping.csv中的actuator_id
-            value = self.sensor_data[i, j]
-            point = self.scatter_plot.points()[idx]
-            motor_status_point_data = self.scatter_plot_motor_status.data
-            if j%2:
-                motor_status_point_data['x'][idx] = x - 0.01
-            else:
-                motor_status_point_data['x'][idx] = x + 0.01
-            if idx%25%2:  # 外圈点用方形，内圈点用圆形
-                point.setSymbol('s')
-            text = pg.TextItem(f"{value:.1f}", anchor=(0.5, 0.5))
-            text.setPos(x, y - 0.015)
-            text.setColor('#ffffff')
-            text.setFont(QFont('Arial', 8))
+            # point = self.scatter_plot.points()[idx]
+            motor_status_point_data = self.motor_status_points.data
+            motor_status_point_data['x'][idx] = x + 0.05
+           
+            value = self.sensor_data[i, j]  # 获取对应的传感器数值
+            sensor_reading_item = pg.TextItem(f"{value:.1f}", anchor=(0.5, 0))
+            sensor_reading_item.setPos(x, y-0.02)
+            sensor_reading_item.setColor('#ffffff')
+            sensor_reading_item.setFont(QFont('Arial', 8, QFont.Bold))
+            sensor_reading_item.setVisible(False)
 
             motor_id = self.mirror._axis_idx[i, j]  # 获取对应的电机编号
-            text_motor_id = pg.TextItem(f"{motor_id}", anchor=(0.5, 0.5))
-            if j%2:
-                text_motor_id.setPos(x-0.01, y)
+            motor_id_item = pg.TextItem(f"{motor_id}", anchor=(0.5, 0.5))
+            motor_id_item.setPos(x+0.05, y)
+            motor_id_item.setColor('#000000')
+            motor_id_item.setFont(QFont('Arial', 7, QFont.Bold))
+            # text_motor_id.setVisible(False)
+
+            change_val = self.change_val[i,j]  # 获取对应的差值
+            change_val_item = pg.TextItem(f"△={change_val:.1f}", anchor=(0.5, 1))
+            change_val_item.setPos(x, y+0.02)
+            change_val_item.setColor('#ffffff')
+            change_val_item.setFont(QFont('Arial', 7.5, QFont.Bold))
+            change_val_item.setVisible(False)
+
+            phy_id = Actuator2Pon_Map[i+1][j]  # 促动器编号(从1开始显示)
+            actuator_id_item = pg.TextItem(f"{phy_id}", anchor=(0.5, 0.5))
+            actuator_id_item.setPos(x, y)
+            actuator_id_item.setColor('#ffff00')
+            actuator_id_item.setFont(QFont('Arial', 7, QFont.Bold))
+
+            self.main_plot.addItem(actuator_id_item)
+            self.main_plot.addItem(sensor_reading_item)
+            self.main_plot.addItem(change_val_item)
+            self.main_plot.addItem(motor_id_item)
+
+            self.sensor_reading_items[i, j] = sensor_reading_item
+            self.change_val_items[i, j] = change_val_item
+            self.motor_id_items[i, j] = motor_id_item
+        self.sensor_position_points.setPointsVisible(False)
+        self.motor_status_points.setPointsVisible(False)
+    
+    def normalize(self, value, data_min=-100, data_range=200):
+        normalized = (value - data_min) / data_range
+        return normalized
+    def get_sensor_position_point_color(self, sensor_id, sensor_value):
+        if np.isnan(sensor_value):
+            color = QColor(128, 128, 128)  # 灰色
+        else:
+            if sensor_id%25 !=0 and sensor_id%25%2 == 0:  # 内圈(径向传感器),不包括中心点
+                normalized = self.normalize(sensor_value, data_min=-100, data_range=200)
+                color = self.current_colormap.mapToQColor(normalized)
             else:
-                text_motor_id.setPos(x+0.01, y)
-            text_motor_id.setColor('#1A1A1A')
-            text_motor_id.setFont(QFont('Times New Roman', 6))
+                normalized = self.normalize(sensor_value, data_min=-20, data_range=40)
+                color = self.current_colormap.mapToQColor(normalized)
+        return color
+    def is_over_limit(self, sensor_id, sensor_value):
+        """判断传感器示数是否超限"""
+        if sensor_id%25 !=0 and sensor_id%25%2 == 0:  # 内圈(径向传感器),不包括中心点
+            over_limit = not (-self.radial_threshold < sensor_value < self.radial_threshold)   # visible = true可见：筛选异常已勾选 and 示数不在区间
+        else:
+            over_limit = not (-self.axial_threshold < sensor_value < self.axial_threshold)
+        return over_limit
 
-            change_val = self.change_val[i,j]
-            text_change_val = pg.TextItem(f"△={change_val:.1f}", anchor=(0.5, 0.5))
-            text_change_val.setPos(x, y+0.015)
-            text_change_val.setColor('#ffffff')
-            text_change_val.setFont(QFont('Arial', 7))
-
-            phy_id = Actuator2Pon_Map[i+1][j]  # 促动器编号从1开始显示
-            pos_flag = pg.TextItem(f"{phy_id}", anchor=(0.5, 0.5))
-            pos_flag.setPos(x, y)
-            pos_flag.setColor('#ffff00')
-            pos_flag.setFont(QFont('Arial', 8))
-
-            self.main_plot.addItem(pos_flag)
-            self.main_plot.addItem(text)
-            self.main_plot.addItem(text_change_val)
-            self.main_plot.addItem(text_motor_id)
-
-            self.current_text_items[i, j] = text
-            self.current_change_val_text_items[i, j] = text_change_val
-            self.current_motor_id_text_items[i, j] = text_motor_id
-        self.scatter_plot.update()
-        self.scatter_plot_motor_status.update()
+    def get_latest_status(self):
+        self.sensor_data = self.mirror.Force
+        self.motor_status = self.mirror.motors_status
+        self.change_val = self.mirror.change_va
+        self.mirror.is_loop_control_enabled[:] = self.mir_loop_control_enabled[:, None]  # 仅当子镜被选中时，才允许该子镜的所有传感器参与闭环控制
+        self.update_global_statistics()
+        self.update_mirror_statistics()
+        # self.radial_mask = np.array([j != 0 and j % 2 == 0 for j in range(25)])
+        # self.is_over_limit = np.full(shape=(self.mirror_count, self.actuators_per_mirror), False, dtype=bool)
+        # self.point_color = np.empty(shape=(self.mirror_count, self.actuators_per_mirror), dtype=object)
+        # radial_sensor_data = self.sensor_data[:, self.radial_mask]  # 径向传感器数据
+        # axial_sensor_data = self.sensor_data[:, ~self.radial_mask]  # 轴向传感器数据
+        # self.is_over_limit[:, radial_mask] = ~((-self.radial_threshold < radial_sensor_data) & (radial_sensor_data < self.radial_threshold))
+        # self.is_over_limit[:, ~radial_mask] = ~((-self.axial_threshold < axial_sensor_data) & (axial_sensor_data < self.axial_threshold))
+        # self.point_color[:, radial_mask] = 
+        # self.point_color[:, ~radial_mask] = 
+        # self.visibles = (not self.is_check_over_limit_sensor) | self.is_over_limit
+        # self.visibles
     
     async def update_scatter(self):
         while True:
-            self.update_global_statistics()
-            self.update_mirror_statistics()
-            self.scatter_plot.setPointsVisible(self.visible_mask.ravel().tolist())
-            self.scatter_plot_motor_status.setPointsVisible(self.visible_mask.ravel().tolist())
-            self.sensor_data = self.mirror.Force
-            self.motor_status = self.mirror.motors_status
-            self.change_val = self.mirror.change_va
-            for (i, j), text_item in np.ndenumerate(self.current_text_items):
-                if not self.visible_mask[i, 0]:   # 子镜不可见
-                    [item.setVisible(False) for item in self.current_text_items[i, :]]  # 隐藏该子镜的所有传感器文本项
-                    [item.setVisible(False) for item in self.current_change_val_text_items[i, :]]  # 隐藏该子镜的所有传感器文本项
-                    continue
-                value = self.sensor_data[i, j]
-                text_item.setText(f"{value:.2f}")
-                change_val = self.change_val[i, j]
-                change_val_text = self.current_change_val_text_items[i, j]
-                change_val_text.setText(f"△={change_val:.2f}")
+            self.get_latest_status()
 
-                if np.isnan(value):
-                    color = QColor(128, 128, 128)  # 灰色
-                else:
-                    def normalize(value, data_min=-100, data_range=200):
-                        normalized = (value - data_min) / data_range
-                        return normalized
-                    normalized = normalize(value)
-                    color = self.current_colormap.mapToQColor(normalized)
-                point = self.scatter_plot.points()[i * self.actuators_per_mirror + j]
-                point.setBrush(color)
-                motor_status_point = self.scatter_plot_motor_status.points()[i * self.actuators_per_mirror + j]
-                motor_color = QColor(0, 255, 0) if self.motor_status[i,j]  else QColor(255, 0, 0) # 红色(255,0,0): 故障， 绿色：正常
-                motor_status_point.setBrush(motor_color)
-                
-                visible = not (self.filter_enabled and value < self.threshold)
-                point.setVisible(visible)  # visible 为 True 时，该数据点会在界面上正常显示
-                text_item.setVisible(visible)
-                change_val_text.setVisible(visible)
-                motor_status_point.setVisible(visible)
-            self.scatter_plot.update()
-            self.scatter_plot_motor_status.update()
-            await asyncio.sleep(0.1)  # 0.2秒更新一次
-    
+            for mirror_id in range(self.mirror_count):
+                if not self.mir_loop_control_check[mirror_id].isChecked():
+                    if self.mirror.Controllers[mirror_id].is_connected:
+                        await self.mirror.Controllers[mirror_id].exec_command("#1..25k")
+                if not self.mirror_visible[mirror_id, 0]:   # 子镜mirror_id不可见
+                    [self.sensor_position_points.points()[mirror_id * self.actuators_per_mirror + k].setVisible(False) for k in range(25)]  # 隐藏该子镜的所有传感器点
+                    [self.motor_status_points.points()[mirror_id * self.actuators_per_mirror + k].setVisible(False) for k in range(25)]     # 隐藏该子镜的所有电机
+                    [reading_item.setVisible(False) for reading_item in self.sensor_reading_items[mirror_id, :]]                    # 隐藏该子镜的所有传感器文本项
+                    [change_val_item.setVisible(False) for change_val_item in self.change_val_items[mirror_id, :]]                  # 隐藏该子镜的所有差值文本项
+                    continue
+                for sensor_id in range(self.actuators_per_mirror):
+                    value = self.sensor_data[mirror_id, sensor_id]     # 传感器示数
+                    self.sensor_reading_items[mirror_id, sensor_id].setText(f"{value:.2f}")
+
+                    change_val = self.change_val[mirror_id, sensor_id] # 差值
+                    self.change_val_items[mirror_id, sensor_id].setText(f"△={change_val:.1f}")
+
+                    motor_id_item = self.motor_id_items[mirror_id, sensor_id] 
+                    motor_id_item.setColor('#000000' if self.motor_status[mirror_id, sensor_id] else '#ffffff')  # 电机状态：绿色正常，红色故障
+
+                    color = self.get_sensor_position_point_color(sensor_id, value)
+                    sensor_position_point = self.sensor_position_points.points()[mirror_id * self.actuators_per_mirror + sensor_id]
+                    sensor_position_point.setBrush(color)
+
+                    motor_color = QColor(0, 255, 0) if self.motor_status[mirror_id, sensor_id]   else QColor(255, 0, 0) # 红色(255,0,0): 故障， 绿色：正常
+                    motor_status_point = self.motor_status_points.points()[mirror_id * self.actuators_per_mirror + sensor_id]
+                    motor_status_point.setBrush(motor_color)
+                    
+                    visible =  (not self.is_check_over_limit_sensor) or self.is_over_limit(sensor_id, value)    # visible 为 True 时，该数据点会在界面上正常显示
+                    sensor_position_point.setVisible(visible)
+                    motor_status_point.setVisible(visible)
+                    self.sensor_reading_items[mirror_id, sensor_id].setVisible(visible)
+                    self.change_val_items[mirror_id, sensor_id].setVisible(visible)
+            self.sensor_position_points.update()
+            self.motor_status_points.update()
+            await asyncio.sleep(0.1)
+
     def update_global_statistics(self):
         """更新全局统计数据"""
         if len(self.sensor_data) > 0 and self.min_label:
@@ -741,26 +817,39 @@ class HexagonSensorVisualizer(QMainWindow):
                     for idx, (x, y) in enumerate(sensor_positions):
                         i, j = idx // self.actuators_per_mirror, idx % self.actuators_per_mirror   # i表示镜子id,j表示传感器相对该子镜的编号， i*25+j就是传感器的物理位置，对应文件setting/Actuator_Mapping.csv中的actuator_id（i = actuator_id）
                         value = self.sensor_data[i, j]
-                        threshold = self.threshold_slider.value() if self.threshold_slider else 80
+                        if j%25 !=0 and j%25%2 == 0:  # 内圈(径向传感器)
+                            threshold = self.radial_threshold_slider.value() if self.radial_threshold_slider else 80
+                        else:
+                            threshold = self.axial_threshold_slider.value() if self.axial_threshold_slider else 20
                         status = "正常" if value <= threshold else "异常"
                         writer.writerow([idx, 0, f"{x:.3f}", f"{y:.3f}", f"{value:.3f}", status])
                 
-                QMessageBox.information(self, "成功", f"72个传感器数据已导出到:\n{filename}")
+                QMessageBox.information(self, "成功", f"150个传感器数据已导出到:\n{filename}")
             except Exception as e:
                 QMessageBox.warning(self, "错误", f"导出失败: {str(e)}")
 
-    def test_matrix(self):
-        """系统响应矩阵测试"""
-        dialog = QDialog(self)
-        dialog.setWindowTitle("系统响应矩阵测试 - 促动器选择")
-        dialog.setModal(False)           # 非模态
-        dialog.setMinimumWidth(1000)
-        dialog.setMinimumHeight(600)
+    def response_function_matrix(self):
+        """系统响应矩阵"""
+        if self.response_func_dialog is None:
+            self.create_response_function_dialog()
+        self.response_func_dialog.show()
+        self.response_func_dialog.raise_()          # 提到最前面
+        self.response_func_dialog.activateWindow()  # 激活窗口
 
-        main_layout = QVBoxLayout(dialog)
+    def create_response_function_dialog(self):
+        self.response_func_dialog = QDialog(self)
+        self.response_func_dialog.setWindowTitle("系统响应矩阵测试 - 力促动器选择")
+        self.response_func_dialog.setModal(False)           # 非模态
+        self.response_func_dialog.setMinimumWidth(1000)
+        self.response_func_dialog.setMinimumHeight(600)
+
+        # 注意：如果用户点右上角的 X 关闭弹窗，我们不能让它被销毁, 否则下次 show() 就会报错
+        self.response_func_dialog.setAttribute(Qt.WA_DeleteOnClose, False)
+
+        main_layout = QVBoxLayout(self.response_func_dialog)
 
         # 说明标签
-        info_label = QLabel("请选择要激活的促动器，并输入测试力值（N）")
+        info_label = QLabel("请选择要激活的力促动器, 并输入增量的力值(N)")
         info_label.setStyleSheet("font-weight: bold; margin: 5px;")
         main_layout.addWidget(info_label)
 
@@ -775,125 +864,109 @@ class HexagonSensorVisualizer(QMainWindow):
         container_layout = QVBoxLayout(container)
         scroll.setWidget(container)
 
-        # 存储子镜分组控件
-        self.test_dialog_groups = []
-        
         # 为每个子镜创建分组框
         for mirror_idx in range(self.mirror_count):  # 只有6个边缘子镜有促动器
             start_idx = mirror_idx * self.actuators_per_mirror
             end_idx = start_idx + self.actuators_per_mirror
             actuator_indices = list(range(start_idx, end_idx))  # 物理位置的id=settings/Actuator_Mapping.csv文件中的actuator_id
-            group_box = QGroupBox(f"子镜{mirror_idx+1} （促动器 {start_idx} ~ {end_idx}）")
+            group_box = QGroupBox(f"子镜{mirror_idx+1}")
             group_layout = QVBoxLayout(group_box)
-
-            # 子镜全选复选框
-            select_all_cb = QCheckBox("全选此子镜所有促动器")
-            select_all_cb.setStyleSheet("font-weight: bold; color: #4CAF50;")
-            group_layout.addWidget(select_all_cb)
 
             # 促动器列表区域（网格布局）
             actuator_grid = QWidget()
             grid_layout = QGridLayout(actuator_grid)
-            # 每行放5个复选框（25个促动器，5x5）
-            self.checkboxes = []
             for i, act_idx in enumerate(actuator_indices):
                 act_idx = act_idx % 25
-                phy_id = Actuator2Pon_Map[mirror_idx+1][act_idx]  # 促动器编号从1开始显示
-                act_name = f"促动器-{act_idx}({phy_id})"
-                cb = QCheckBox(f"{act_name}")
-                row = i // 8
-                col = i % 8
-                grid_layout.addWidget(cb, row, col)
-                self.checkboxes.append(cb)
-
+                phy_id = Actuator2Pon_Map[mirror_idx+1][act_idx]   # 子镜编号从1开始显示[phy_id: 物理编号]
+                act_name = f"促动器{phy_id}"            # 表示该子镜内的促动器编号（0~24）[act_idx: 逻辑编号]
+                if act_idx == 0 or act_idx % 2:  # 轴向促动器
+                    act = QCheckBox(f"{act_name}")
+                    self.check_act[mirror_idx][i] = act
+                    force_edit = QLineEdit()
+                    force_edit.setValidator(QDoubleValidator())       # 只允许数字
+                    self.force_edit[mirror_idx][i] = force_edit
+                    response_fun_group_box = QGroupBox(f"F{phy_id}")
+                    response_fun_layout = QGridLayout(response_fun_group_box)
+                    response_fun_layout.addWidget(act, 0, 0)
+                    response_fun_layout.addWidget(force_edit, 0, 1)
+                    row = (int(phy_id) - 1) // 8
+                    col = (int(phy_id) - 1) % 8
+                    grid_layout.addWidget(response_fun_group_box, row, col) 
+                if act_idx % 2 == 0 and 0 < act_idx < 14:  # 内圈径向促动器(偶数)
+                    act = QCheckBox(f"{act_name}")
+                    self.check_act[mirror_idx][i] = act
+                    force_edit = QLineEdit()
+                    force_edit.setValidator(QDoubleValidator())       # 只允许数字
+                    self.force_edit[mirror_idx][i] = force_edit
+                    sync_act_idx = act_idx + 12
+                    sync_phy_id = Actuator2Pon_Map[mirror_idx+1][sync_act_idx]   # 子镜编号从1开始显示[phy_id: 物理编号]
+                    sync_act_name = f"促动器{sync_phy_id}"        # 表示该子镜内的促动器编号（0~24）[act_idx: 逻辑编号]
+                    sync_act = QCheckBox(f"{sync_act_name}")
+                    self.check_act[mirror_idx][i+12] = sync_act
+                    sync_force_edit = QLineEdit()
+                    sync_force_edit.setValidator(QDoubleValidator())              # 只允许数字
+                    self.force_edit[mirror_idx][i+12] = sync_force_edit
+                    response_fun_group_box = QGroupBox(f"F{sync_phy_id[0]}")
+                    response_fun_layout = QGridLayout(response_fun_group_box)
+                    response_fun_layout.addWidget(act, 0, 0)
+                    response_fun_layout.addWidget(force_edit, 0, 1)
+                    response_fun_layout.addWidget(sync_act, 1, 0)
+                    response_fun_layout.addWidget(sync_force_edit, 1, 1)
+                    row = (int(sync_phy_id[0]) - 1)// 8
+                    col = (int(sync_phy_id[0]) - 1) % 8
+                    grid_layout.addWidget(response_fun_group_box, row, col)
             # 联动：对应位置的两个径向促动器需要联动(内圈：200N，外圈：100N)
             for i in range(2, 14, 2):  # 内圈
-                self.checkboxes[i].toggled.connect(lambda checked, cb=self.checkboxes[i+12]: self.sync_cb(checked, cb))
-                self.checkboxes[i+12].toggled.connect(lambda checked, cb=self.checkboxes[i]: self.sync_cb(checked, cb))
+                self.check_act[mirror_idx][i].toggled.connect(lambda checked, cb=self.check_act[mirror_idx][i+12]: self.sync_cb(checked, cb))
+                self.check_act[mirror_idx][i+12].toggled.connect(lambda checked, cb=self.check_act[mirror_idx][i]: self.sync_cb(checked, cb))
 
             group_layout.addWidget(actuator_grid)
             group_box.setLayout(group_layout)
             container_layout.addWidget(group_box)
-
-            # 存储分组信息
-            self.test_dialog_groups.append({
-                'group_box': group_box,
-                'checkboxes': self.checkboxes,
-                'select_all': select_all_cb,
-                'mirror_idx': mirror_idx,
-                'start_idx': start_idx
-            })
-
-            # 连接子镜全选信号
-            select_all_cb.stateChanged.connect(
-                lambda state, cbs=self.checkboxes: self._on_select_all_mirror(state, cbs)  # state是stateChanged信号自带的参数，所有绑定这个信号的槽函数，都可以使用它
-            )
 
         container_layout.addStretch()
 
         # 下方控制区
         self.control_layout = QGridLayout()
         main_layout.addLayout(self.control_layout)
-        def create_control_layout(label_name, grid_row):
-            self.control_layout.addWidget(QLabel(label_name +"(N):"), grid_row, 0)
-            force_edit = QLineEdit()
-            force_edit.setValidator(QDoubleValidator())   # 只允许数字
-            self.control_layout.addWidget(force_edit, grid_row, 1)
+        execute_btn = QPushButton("执行")
+        execute_btn.setStyleSheet("background-color: #4CAF50; color: white; padding: 5px;")
+        self.control_layout.addWidget(QLabel("点击此选项将执行所有子镜促动器:"), 0, 0)
+        self.control_layout.addWidget(execute_btn, 0, 1)
 
-            execute_btn = QPushButton("执行")
-            execute_btn.setStyleSheet("background-color: #4CAF50; color: white; padding: 5px;")
-            self.control_layout.addWidget(execute_btn, grid_row, 2)
-
-            close_btn = QPushButton("关闭")
-            self.control_layout.addWidget(close_btn, grid_row, 3)
-
-            # 连接按钮事件
-            execute_btn.clicked.connect(lambda: self._test_matrix_execute(dialog, grid_row))
-            close_btn.clicked.connect(dialog.close)
-
-        create_control_layout("目标力", 0)
-        create_control_layout("增加力", 1)
-        # 显示对话框（非模态）
-        dialog.show()
-        # 保存对话框引用，防止被垃圾回收
-        self.test_matrix_dialog = dialog
+        # 连接按钮事件
+        execute_btn.clicked.connect(lambda: self._test_matrix_execute())
 
     def sync_cb(self, checked, cb):
         cb.blockSignals(True)  # 暂停信号发射
         cb.setChecked(checked) # 修改状态
         cb.blockSignals(False) # 恢复信号发射
 
-    def _on_select_all_mirror(self, state, checkboxes):
-        """子镜全选复选框的状态改变时，同步该组所有促动器复选框"""
-        for cb in checkboxes:
-            cb.setChecked(state == Qt.Checked)
-
-    def _test_matrix_execute(self, dialog, grid_row):
+    def _test_matrix_execute(self):
         """执行测试：收集选中的促动器编号和目标力，并输出（可扩展为实际发送指令）"""
-        try:
-            if grid_row == 0:
-                target_force = self.control_layout.itemAtPosition(0, 1).widget().text()     # (0,1)对应目标值的输入框
-            else:
-                increment_force = self.control_layout.itemAtPosition(1, 1).widget().text()  # (1,1)对应增量值的输入框
-        except ValueError:
-            QMessageBox.warning(dialog, "输入错误", "目标力必须为数字")
-            return
+        def get_all_force_texts():
+            """返回 (6,25) object 数组，元素为 str(None 槽位为 '')"""
+            return np.vectorize(
+                lambda w: "" if w is None else w.text().strip(),
+                otypes=[object]
+            )(self.force_edit)
+        texts = get_all_force_texts()
+        change_forces = np.full(texts.shape, 0.00, dtype=float)
+        mask = texts != ""  # 只对非空做转换，避免 float('') 报错
+        flat_t = texts[mask]
+        flat_v = np.array([float(x) for x in flat_t], dtype=float)
+        change_forces[mask] = flat_v
+        MirrorsController.Target = MirrorsController.Target + change_forces
+        print(f"change_forces = {change_forces},\n MirrorsController.Target = {MirrorsController.Target}")
 
-        # 收集所有选中的促动器编号（全局索引，从1开始）
-        selected_actuators = []
-        for group in self.test_dialog_groups:
-            for i, cb in enumerate(group['checkboxes']):
-                if cb.isChecked():
-                    act_global_index = group['start_idx'] + i  # 0-based
-                    selected_actuators.append(act_global_index)
-                    MirrorsController.Target[group["mirror_idx"]][i] = float(target_force) if grid_row == 0 else (MirrorsController.Target[group["mirror_idx"]][i] + float(increment_force))
-                    print(f"子镜{group['mirror_idx']+1} 促动器{act_global_index} 设置目标力: {MirrorsController.Target[group['mirror_idx']][i]} N")
-        if not selected_actuators:
-            QMessageBox.information(dialog, "提示", "未选择任何促动器")
-            return
+        # 清空所有输入框内容
+        for index, edit in np.ndenumerate(self.force_edit):
+            if edit is not None:
+                edit.clear()  # 清空 QLineEdit 的内容 
 
 
-def palette_set():
+
+def palette_set(app):
     palette = QPalette()
     palette.setColor(QPalette.Window, QColor(53, 53, 53))
     palette.setColor(QPalette.WindowText, Qt.white)
@@ -909,50 +982,51 @@ def palette_set():
     palette.setColor(QPalette.HighlightedText, Qt.white)
     app.setPalette(palette)
 
-if __name__ == "__main__":
-    try:
-        from qasync import QEventLoop, asyncSlot
-        # ★★★ 在创建 QApplication 之前设置 ★★★
-        QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
-        QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
-        app = QApplication(sys.argv)
-        app.setQuitOnLastWindowClosed(False)      #关键：关窗不自动停 loop
-        with QEventLoop(app) as loop:
-            asyncio.set_event_loop(loop)
-            palette_set()
-            window = HexagonSensorVisualizer()
-            window.show()
-            async def main():
-                close_future = asyncio.get_running_loop().create_future()
-                def on_sigint():
-                    if not close_future.done():
-                        close_future.set_result(None)
+def monitor():
+    import os
+    os.environ["QT_AUTO_SCREEN_SCALE_FACTOR"] = "1"  #  告诉 Qt 启用自动缩放（必须在创建 QApplication 之前设置）
+    from qasync import QEventLoop, asyncSlot
+    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
+    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)      #关键：关窗不自动停 loop
+    with QEventLoop(app) as loop:
+        asyncio.set_event_loop(loop)
+        palette_set(app)
+        window = HexagonSensorVisualizer()
+        window.show()
+        async def main():
+            close_future = asyncio.get_running_loop().create_future()
+            def on_sigint():
+                if not close_future.done():
+                    close_future.set_result(None)
+            try:
+                loop.add_signal_handler(signal.SIGINT, on_sigint)
+            except (NotImplementedError, RuntimeError):
+                pass    # Windows 等平台不支持，退回到 KeyboardInterrupt
+            window.set_close_future(close_future)
+            monitor_task = asyncio.create_task(window.monitor_task())
+            try:
+                await close_future     # 关窗时唤醒
+            except Exception as e:
+                traceback.print_exc()  # 打印完整堆栈
+                print(f"出现异常, e = {str(e)}")
+            finally:
+                monitor_task.cancel()
+                await asyncio.gather(monitor_task, return_exceptions=True)
+                print(f"monitor_task is cancelled?: {monitor_task.cancelled()}")
                 try:
-                    loop.add_signal_handler(signal.SIGINT, on_sigint)
-                except (NotImplementedError, RuntimeError):
-                    pass    # Windows 等平台不支持，退回到 KeyboardInterrupt
-                window.set_close_future(close_future)
-                monitor_task = asyncio.create_task(window.monitor_task())
-                try:
-                    await close_future     # 关窗时唤醒
+                    await window.mirror.close()
                 except Exception as e:
                     traceback.print_exc()  # 打印完整堆栈
                     print(f"出现异常, e = {str(e)}")
-                finally:
-                    monitor_task.cancel()
-                    await asyncio.gather(monitor_task, return_exceptions=True)
-                    print(f"monitor_task is cancelled?: {monitor_task.cancelled()}")
-                    try:
-                        await window.mirror.close()
-                    except Exception as e:
-                        traceback.print_exc()  # 打印完整堆栈
-                        print(f"出现异常, e = {str(e)}")
-            try:
-                loop.run_until_complete(main())
-            except KeyboardInterrupt:
-                print(f"用户中断程序")
+        try:
+            loop.run_until_complete(main())
+        except KeyboardInterrupt:
+            print(f"用户中断程序")
+
+if __name__ == "__main__":
+    try:
+        monitor()
     except Exception:
         traceback.print_exc()
-    finally:
-        pass
-        
