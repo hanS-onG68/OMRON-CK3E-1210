@@ -18,10 +18,11 @@ class HexagonSensorVisualizer(QMainWindow):
         super().__init__()
         self.actuators_per_mirror = 25  #（中心镜不部署传感器,每个边缘子镜的传感器数量）
         self.mirror_count = 6           # 6个边缘子镜
-        self.mirror = MirrorsController(is_domestic=True)       # 国产放大器
-        self.sensor_data = self.mirror.Force          # 传感器数据
-        self.motor_status = self.mirror.motors_status # 电机的状态：true表示正常，false表示故障
+        self.mirror = MirrorsController(is_domestic=True)   # 国产放大器
+        self.sensor_data = self.mirror.Force                # 传感器数据
+        self.motor_status = self.mirror.motors_status       # 电机的状态：true表示正常，false表示故障
         self.change_val = self.mirror.change_va
+        self.logger = self.mirror.logger
         self.close_future = None  # 用于在窗口关闭时触发的Future对象
         
         # 几何参数：对边距离2米
@@ -49,6 +50,7 @@ class HexagonSensorVisualizer(QMainWindow):
         self.radial_threshold_label = None
         self.axial_threshold_label = None
         self.response_func_dialog = None
+        self.gray = QColor(128, 128, 128)
         
         # 性能优化：预创建对象池
         self.connection_lines = []
@@ -59,7 +61,7 @@ class HexagonSensorVisualizer(QMainWindow):
         self.mir_enabled = np.full(shape=self.mirror_count, fill_value=False)   # 用于存储每个边缘子镜的启用状态
         self.mir_check = np.empty(shape=self.mirror_count, dtype=object)        # 用于存储每个边缘子镜的复选框
         self.mirror_visible = np.full(shape=(self.mirror_count, self.actuators_per_mirror), fill_value=False)   # 用于存储每个边缘子镜的可见性状态, 默认都不可见
-        self.visibles = np.full(shape=(self.mirror_count, self.actuators_per_mirror), fill_value=False)         # 用于存储每个促动器的可见性状态, 默认都不可见
+        self.actuator_visible = np.full(shape=(self.mirror_count, self.actuators_per_mirror), fill_value=False) # 用于存储每个促动器的可见性状态, 默认都不可见
         self.mir_loop_control_check = np.empty(shape=self.mirror_count, dtype=object)        # 用于存储每个边缘子镜的闭环控制复选框
         self.mir_loop_control_enabled = np.full(shape=self.mirror_count, fill_value=False)   # 用于存储每个边缘子镜的闭环控制状态
         self.check_act = np.empty(shape=(self.mirror_count, self.actuators_per_mirror), dtype=object)   # 用于存储每个边缘子镜的25个促动器
@@ -95,7 +97,8 @@ class HexagonSensorVisualizer(QMainWindow):
         try:
             await asyncio.gather(
                 self.mirror.run(),
-                self.update_scatter()
+                self.update_displayer(),
+                self.is_loop_control()
             )
         except Exception as e:
             print(f"出现异常：{str(e)}")
@@ -415,7 +418,7 @@ class HexagonSensorVisualizer(QMainWindow):
         filter_layout.addWidget(self.filter_check)
         
         radial_threshold_layout = QHBoxLayout()
-        radial_threshold_layout.addWidget(QLabel("Radial Actuator Threshold:"))
+        radial_threshold_layout.addWidget(QLabel("径向阈值:"))
         self.radial_threshold_slider = QSlider(Qt.Horizontal)
         self.radial_threshold_slider.setRange(0, 100)
         self.radial_threshold_slider.setValue(80)
@@ -426,7 +429,7 @@ class HexagonSensorVisualizer(QMainWindow):
         filter_layout.addLayout(radial_threshold_layout)
 
         axial_threshold_layout = QHBoxLayout()
-        axial_threshold_layout.addWidget(QLabel("Axial Actuator Threshold:"))
+        axial_threshold_layout.addWidget(QLabel("轴向阈值:"))
         self.axial_threshold_slider = QSlider(Qt.Horizontal)
         self.axial_threshold_slider.setRange(0, 50)
         self.axial_threshold_slider.setValue(20)
@@ -622,12 +625,17 @@ class HexagonSensorVisualizer(QMainWindow):
 
     def initialize_scatter_textItem(self):
         """初始化传感器数值文本项"""
-        self.sensor_reading_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)  # 用于显示传感器数值的文本项
-        self.change_val_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)      # 用于显示差值的文本项
-        self.motor_id_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)        # 用于显示电机编号的文本项
-        sensor_positions = self.sensor_positions.reshape(-1, 2)  # 展平为150 x 2的形状
-        self.sensor_position_points = self.sensor_position_points.points()
-        self.motor_status_points = self.motor_status_points.points()
+        self.sensor_reading_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)     # 用于显示传感器数值的文本项
+        self.change_val_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)         # 用于显示差值的文本项
+        self.motor_id_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)           # 用于显示电机编号的文本项
+        self.radial_mask = np.array([j != 0 and j % 2 == 0 for j in range(25)])                                # 径向促动器mask
+        self.is_over_limit = np.full((self.mirror_count, self.actuators_per_mirror), False, dtype=bool)        # 各个促动器是否超限
+        self.motor_status_colors = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)      # 电机状态点的颜色
+        self.sensor_position_colors = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)   # 电机状态点的颜色
+        self.normalized = np.empty_like(self.sensor_data, dtype=float)  # 归一化数组，形状 (6,25)
+        sensor_positions = self.sensor_positions.reshape(-1, 2)         # 展平为150 x 2的形状
+        self.Spoints = self.sensor_position_points.points()
+        self.Mpoints = self.motor_status_points.points()
 
         for idx, (x, y) in enumerate(sensor_positions):
             i, j = idx // self.actuators_per_mirror, idx % self.actuators_per_mirror   # i表示镜子id, j表示传感器相对该子镜的编号, i*25+j就是传感器的物理位置，对应文件setting/Actuator_Mapping.csv中的actuator_id
@@ -671,27 +679,30 @@ class HexagonSensorVisualizer(QMainWindow):
         self.sensor_position_points.setPointsVisible(False)
         self.motor_status_points.setPointsVisible(False)
     
-    def normalize(self, value, data_min=-100, data_range=200):
-        normalized = (value - data_min) / data_range
-        return normalized
-    def get_sensor_position_point_color(self, sensor_id, sensor_value):
-        if np.isnan(sensor_value):
-            color = QColor(128, 128, 128)  # 灰色
-        else:
-            if sensor_id%25 !=0 and sensor_id%25%2 == 0:  # 内圈(径向传感器),不包括中心点
-                normalized = self.normalize(sensor_value, data_min=-100, data_range=200)
-                color = self.current_colormap.mapToQColor(normalized)
-            else:
-                normalized = self.normalize(sensor_value, data_min=-20, data_range=40)
-                color = self.current_colormap.mapToQColor(normalized)
-        return color
-    def is_over_limit(self, sensor_id, sensor_value):
-        """判断传感器示数是否超限"""
-        if sensor_id%25 !=0 and sensor_id%25%2 == 0:  # 内圈(径向传感器),不包括中心点
-            over_limit = not (-self.radial_threshold < sensor_value < self.radial_threshold)   # visible = true可见：筛选异常已勾选 and 示数不在区间
-        else:
-            over_limit = not (-self.axial_threshold < sensor_value < self.axial_threshold)
-        return over_limit
+    def get_sensor_position_point_color(self):
+        self.nan_mask = np.isnan(self.sensor_data)             
+
+        self.normalized[:, self.radial_mask]  = (self.radial_sensor_data  + 100) / 200
+        self.normalized[:, ~self.radial_mask] = (self.axial_sensor_data + 20)  / 40
+        self.normalized = np.clip(self.normalized, 0.0, 1.0)  # 裁剪到 [0,1] 防止越界（mapToQColor 对越界值行为不确定）
+
+        colors_flat = self.current_colormap.map(self.normalized.ravel(), mode='qcolor')
+        self.sensor_position_colors.flat[:] = colors_flat
+
+        # NaN 处置灰
+        self.sensor_position_colors[self.nan_mask] = self.gray
+
+    def get_motor_status_color(self):
+        self.motor_status_colors[self.motor_status] = QColor(0, 255, 0)   # motor_status=True  → 绿
+        self.motor_status_colors[~self.motor_status] = QColor(255, 0, 0)  # motor_status=False → 红
+
+    def get_actuator_visible(self):
+        self.radial_sensor_data = self.sensor_data[:, self.radial_mask]  # 径向传感器数据
+        self.axial_sensor_data = self.sensor_data[:, ~self.radial_mask]  # 轴向传感器数据
+        self.is_over_limit[:, self.radial_mask] = ~((-self.radial_threshold < self.radial_sensor_data) & (self.radial_sensor_data < self.radial_threshold))
+        self.is_over_limit[:, ~self.radial_mask] = ~((-self.axial_threshold < self.axial_sensor_data) & (self.axial_sensor_data < self.axial_threshold)) 
+        self.actuator_visible = (not self.is_check_over_limit_sensor) | self.is_over_limit  # 未勾选异常筛选键，全显示；勾选了就只显示异常的
+        self.actuator_visible &= self.mirror_visible
 
     def get_latest_status(self):
         self.sensor_data = self.mirror.Force
@@ -700,57 +711,49 @@ class HexagonSensorVisualizer(QMainWindow):
         self.mirror.is_loop_control_enabled[:] = self.mir_loop_control_enabled[:, None]  # 仅当子镜被选中时，才允许该子镜的所有传感器参与闭环控制
         self.update_global_statistics()
         self.update_mirror_statistics()
-        # self.radial_mask = np.array([j != 0 and j % 2 == 0 for j in range(25)])
-        # self.is_over_limit = np.full(shape=(self.mirror_count, self.actuators_per_mirror), False, dtype=bool)
-        # self.point_color = np.empty(shape=(self.mirror_count, self.actuators_per_mirror), dtype=object)
-        # radial_sensor_data = self.sensor_data[:, self.radial_mask]  # 径向传感器数据
-        # axial_sensor_data = self.sensor_data[:, ~self.radial_mask]  # 轴向传感器数据
-        # self.is_over_limit[:, radial_mask] = ~((-self.radial_threshold < radial_sensor_data) & (radial_sensor_data < self.radial_threshold))
-        # self.is_over_limit[:, ~radial_mask] = ~((-self.axial_threshold < axial_sensor_data) & (axial_sensor_data < self.axial_threshold))
-        # self.point_color[:, radial_mask] = 
-        # self.point_color[:, ~radial_mask] = 
-        # self.visibles = (not self.is_check_over_limit_sensor) | self.is_over_limit
-        # self.visibles
+       
+        self.get_actuator_visible()
+        self.get_sensor_position_point_color()
+        self.get_motor_status_color()
     
-    async def update_scatter(self):
+    async def is_loop_control(self):
+        while True:
+            for mirror_id in range(self.mirror_count):
+                if not self.mir_loop_control_check[mirror_id].isChecked():
+                    if self.mirror.Controllers[mirror_id].is_connected:
+                        try:
+                            ok, raw = await self.mirror.Controllers[mirror_id].exec_command("#1..25k")
+                        except asyncio.CancelledError:
+                            raise                                  # 取消必须传播，不吞
+                        except Exception as err:                   # 兜底，防止 gather 被单个异常炸掉
+                            self.logger.warning("ctrl %s exec '#1..25k' raised: %r", mirror_id, err)
+            await asyncio.sleep(0.5)
+    
+    async def update_displayer(self):
         while True:
             self.get_latest_status()
 
             for mirror_id in range(self.mirror_count):
-                if not self.mir_loop_control_check[mirror_id].isChecked():
-                    if self.mirror.Controllers[mirror_id].is_connected:
-                        await self.mirror.Controllers[mirror_id].exec_command("#1..25k")
-                if not self.mirror_visible[mirror_id, 0]:   # 子镜mirror_id不可见
-                    [self.sensor_position_points.points()[mirror_id * self.actuators_per_mirror + k].setVisible(False) for k in range(25)]  # 隐藏该子镜的所有传感器点
-                    [self.motor_status_points.points()[mirror_id * self.actuators_per_mirror + k].setVisible(False) for k in range(25)]     # 隐藏该子镜的所有电机
-                    [reading_item.setVisible(False) for reading_item in self.sensor_reading_items[mirror_id, :]]                    # 隐藏该子镜的所有传感器文本项
-                    [change_val_item.setVisible(False) for change_val_item in self.change_val_items[mirror_id, :]]                  # 隐藏该子镜的所有差值文本项
-                    continue
                 for sensor_id in range(self.actuators_per_mirror):
-                    value = self.sensor_data[mirror_id, sensor_id]     # 传感器示数
-                    self.sensor_reading_items[mirror_id, sensor_id].setText(f"{value:.2f}")
+                    sensor_reading_item = self.sensor_reading_items[mirror_id, sensor_id]
+                    value = self.sensor_data[mirror_id, sensor_id]    # 传感器示数
+                    sensor_reading_item.setText(f"{value:.2f}")
 
+                    change_val_item = self.change_val_items[mirror_id, sensor_id]
                     change_val = self.change_val[mirror_id, sensor_id] # 差值
-                    self.change_val_items[mirror_id, sensor_id].setText(f"△={change_val:.1f}")
+                    change_val_item.setText(f"△={change_val:.1f}")
 
                     motor_id_item = self.motor_id_items[mirror_id, sensor_id] 
                     motor_id_item.setColor('#000000' if self.motor_status[mirror_id, sensor_id] else '#ffffff')  # 电机状态：绿色正常，红色故障
 
-                    color = self.get_sensor_position_point_color(sensor_id, value)
-                    sensor_position_point = self.sensor_position_points.points()[mirror_id * self.actuators_per_mirror + sensor_id]
-                    sensor_position_point.setBrush(color)
-
-                    motor_color = QColor(0, 255, 0) if self.motor_status[mirror_id, sensor_id]   else QColor(255, 0, 0) # 红色(255,0,0): 故障， 绿色：正常
-                    motor_status_point = self.motor_status_points.points()[mirror_id * self.actuators_per_mirror + sensor_id]
-                    motor_status_point.setBrush(motor_color)
-                    
-                    visible =  (not self.is_check_over_limit_sensor) or self.is_over_limit(sensor_id, value)    # visible 为 True 时，该数据点会在界面上正常显示
-                    sensor_position_point.setVisible(visible)
-                    motor_status_point.setVisible(visible)
-                    self.sensor_reading_items[mirror_id, sensor_id].setVisible(visible)
-                    self.change_val_items[mirror_id, sensor_id].setVisible(visible)
-            self.sensor_position_points.update()
-            self.motor_status_points.update()
+                    visible = self.actuator_visible[mirror_id, sensor_id]
+                    sensor_reading_item.setVisible(visible)
+                    change_val_item.setVisible(visible)
+                    motor_id_item.setVisible(visible)
+            self.sensor_position_points.setPointsVisible(self.actuator_visible.ravel().tolist())
+            self.sensor_position_points.setBrush(self.sensor_position_colors.ravel().tolist())
+            self.motor_status_points.setPointsVisible(self.actuator_visible.ravel().tolist())
+            self.motor_status_points.setBrush(self.motor_status_colors.ravel().tolist())
             await asyncio.sleep(0.1)
 
     def update_global_statistics(self):
@@ -963,7 +966,6 @@ class HexagonSensorVisualizer(QMainWindow):
                 edit.clear()  # 清空 QLineEdit 的内容 
 
 
-
 def palette_set(app):
     palette = QPalette()
     palette.setColor(QPalette.Window, QColor(53, 53, 53))
@@ -987,6 +989,7 @@ def monitor():
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv)
+    app.setFont(QFont("Microsoft YaHei"))
     app.setQuitOnLastWindowClosed(False)      #关键：关窗不自动停 loop
     with QEventLoop(app) as loop:
         asyncio.set_event_loop(loop)
