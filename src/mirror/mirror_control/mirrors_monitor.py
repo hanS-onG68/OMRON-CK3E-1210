@@ -50,7 +50,6 @@ class HexagonSensorVisualizer(QMainWindow):
         self.radial_threshold_label = None
         self.axial_threshold_label = None
         self.response_func_dialog = None
-        self.gray = QColor(128, 128, 128)
         
         # 性能优化：预创建对象池
         self.connection_lines = []
@@ -70,6 +69,9 @@ class HexagonSensorVisualizer(QMainWindow):
 
         # 当前颜色映射
         self.current_colormap = pg.colormap.get('viridis')
+        self.lut = self.current_colormap.getLookupTable(nPts=256, alpha=True)  # 获取LUT表
+        self.motor_status_green = QColor(0, 255, 0)   # 电机正常为绿色
+        self.motor_status_red =   QColor(255, 0, 0)   # 电机异常为红色
         
         self.setup_ui()
         
@@ -572,13 +574,13 @@ class HexagonSensorVisualizer(QMainWindow):
             return
             
         cmap_name = self.cmap_combo.currentText()
-        
+
         if cmap_name in ['viridis', 'plasma', 'inferno']:
             self.current_colormap = pg.colormap.get(cmap_name)
         else:
             self.current_colormap = pg.colormap.get('viridis')
             self.cmap_combo.setCurrentText('viridis')
-        
+        self.lut = self.current_colormap.getLookupTable(nPts=256, alpha=True)  # 获取LUT表
         self.update_colorbar()
         self.update_visualization()
     
@@ -627,13 +629,13 @@ class HexagonSensorVisualizer(QMainWindow):
 
     def initialize_scatter_textItem(self):
         """初始化传感器数值文本项"""
-        self.sensor_reading_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)     # 用于显示传感器数值的文本项
-        self.change_val_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)         # 用于显示差值的文本项
-        self.motor_id_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)           # 用于显示电机编号的文本项
-        self.radial_mask = np.array([j != 0 and j % 2 == 0 for j in range(25)])                                # 径向促动器mask
-        self.is_over_limit = np.full((self.mirror_count, self.actuators_per_mirror), False, dtype=bool)        # 各个促动器是否超限
-        self.motor_status_colors = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)      # 电机状态点的颜色
-        self.sensor_position_colors = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)   # 电机状态点的颜色
+        self.sensor_reading_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)          # 用于显示传感器数值的文本项
+        self.change_val_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)              # 用于显示差值的文本项
+        self.motor_id_items = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)                # 用于显示电机编号的文本项
+        self.radial_mask = np.array([j != 0 and j % 2 == 0 for j in range(25)])                                     # 径向促动器mask
+        self.is_over_limit = np.full((self.mirror_count, self.actuators_per_mirror), False, dtype=bool)             # 各个促动器是否超限
+        self.motor_status_colors = np.empty((self.mirror_count, self.actuators_per_mirror), dtype=object)           # 电机状态点的颜色
+        self.sensor_position_colors = np.empty((self.mirror_count, self.actuators_per_mirror, 4), dtype=np.uint8)   # 不同传感器示数对应不同的颜色
         self.normalized = np.empty_like(self.sensor_data, dtype=float)  # 归一化数组，形状 (6,25)
         sensor_positions = self.sensor_positions.reshape(-1, 2)         # 展平为150 x 2的形状
         self.Spoints = self.sensor_position_points.points()
@@ -686,17 +688,17 @@ class HexagonSensorVisualizer(QMainWindow):
 
         self.normalized[:, self.radial_mask]  = (self.radial_sensor_data  + 100) / 200
         self.normalized[:, ~self.radial_mask] = (self.axial_sensor_data + 20)  / 40
+        self.normalized = np.nan_to_num(self.normalized, nan=0.0)                  # 用 0 替换 NaN，防止 astype 转换报错或产生随机值
         self.normalized = np.clip(self.normalized, 0.0, 1.0, out=self.normalized)  # 裁剪到 [0,1] 防止越界（mapToQColor 对越界值行为不确定）
 
-        colors_flat = self.current_colormap.map(self.normalized.ravel(), mode='qcolor')
-        self.sensor_position_colors.flat[:] = colors_flat
-
-        # NaN 处置灰
-        self.sensor_position_colors[self.nan_mask] = self.gray
+        index = (self.normalized * 255 ).astype(np.uint8)
+        self.sensor_position_colors[:] = self.lut[index]
+       
+        self.sensor_position_colors[self.nan_mask] = [128, 128, 128, 255]  # NaN 处置灰
 
     def get_motor_status_color(self):
-        self.motor_status_colors[self.motor_status] = QColor(0, 255, 0)   # motor_status=True  → 绿
-        self.motor_status_colors[~self.motor_status] = QColor(255, 0, 0)  # motor_status=False → 红
+        self.motor_status_colors[self.motor_status] = self.motor_status_green   # True (电机正常)  → 绿 [0, 255, 0, 255]
+        self.motor_status_colors[~self.motor_status] = self.motor_status_red    # False (电机故障) → 红 [255, 0, 0, 255]
 
     def get_actuator_visible(self):
         self.radial_sensor_data = self.sensor_data[:, self.radial_mask]  # 径向传感器数据
@@ -753,7 +755,7 @@ class HexagonSensorVisualizer(QMainWindow):
                     change_val_item.setVisible(visible)
                     motor_id_item.setVisible(visible)
             self.sensor_position_points.setPointsVisible(self.actuator_visible.ravel().tolist())
-            self.sensor_position_points.setBrush(self.sensor_position_colors.ravel().tolist())
+            self.sensor_position_points.setBrush(self.sensor_position_colors.reshape(-1, 4).tolist())
             self.motor_status_points.setPointsVisible(self.actuator_visible.ravel().tolist())
             self.motor_status_points.setBrush(self.motor_status_colors.ravel().tolist())
             await asyncio.sleep(0.1)
@@ -960,7 +962,7 @@ class HexagonSensorVisualizer(QMainWindow):
         flat_v = np.array([float(x) for x in flat_t], dtype=float)
         change_forces[mask] = flat_v
         MirrorsController.Target = MirrorsController.Target + change_forces
-        print(f"change_forces = {change_forces},\n MirrorsController.Target = {MirrorsController.Target}")
+        self.info(f"change_forces = {change_forces},\n MirrorsController.Target = {MirrorsController.Target}")
 
         # 清空所有输入框内容
         for index, edit in np.ndenumerate(self.force_edit):
