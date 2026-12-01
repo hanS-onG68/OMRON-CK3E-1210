@@ -587,9 +587,9 @@ class HexagonSensorVisualizer(QMainWindow):
     def update_timer_interval(self):
         """更新定时器间隔"""
         freq_text = self.freq_combo.currentText()
-        freq = int(freq_text.split()[0])
+        self.freq = int(freq_text.split()[0])
         
-        if freq > 0:
+        if self.freq > 0:
             interval = int(1000 / freq)       # 间隔时间: 1000 / freq(ms)
             self.timer.setInterval(interval)  # 设置定时器触发间隔
     
@@ -731,7 +731,7 @@ class HexagonSensorVisualizer(QMainWindow):
                             raise                                  # 取消必须传播，不吞
                         except Exception as err:                   # 兜底，防止 gather 被单个异常炸掉
                             self.logger.warning("ctrl %s exec '#1..25k' raised: %r", mirror_id, err)
-            await asyncio.sleep(0.5)
+            await asyncio.sleep(60)  # 1分钟检查一次闭环控制是否选中
     
     async def update_displayer(self):
         while True:
