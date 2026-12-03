@@ -371,7 +371,6 @@ class HexagonSensorVisualizer(QMainWindow):
             "• 鼠标滚轮: 缩放视图\n"
             "• 鼠标拖动: 平移视图\n"
             "• 右键拖动: 框选放大\n"
-            "• 双击: 自动缩放到适合\n"
             "• 点击上方按钮还原初始视图"
         )
         view_instructions.setStyleSheet("color: #999999; font-size: 10pt;")
@@ -483,7 +482,8 @@ class HexagonSensorVisualizer(QMainWindow):
         mirror_stats_group = QGroupBox("分子镜数据统计")
         mirror_stats_scroll = QScrollArea()
         mirror_stats_scroll.setWidgetResizable(True)
-        mirror_stats_scroll.setMaximumHeight(250)
+        mirror_stats_scroll.setMinimumHeight(200)
+        mirror_stats_scroll.setMaximumHeight(500)
         
         mirror_stats_widget = QWidget()
         mirror_stats_layout = QVBoxLayout(mirror_stats_widget)
@@ -521,33 +521,39 @@ class HexagonSensorVisualizer(QMainWindow):
         mirror_stats_group.setLayout(mirror_stats_group_layout)
         inner_layout.addWidget(mirror_stats_group)
         
-        # 控制按钮
-        btn_group = QGroupBox("控制")
-        btn_layout = QVBoxLayout()
-        
-        self.test_matrix_btn = QPushButton("系统响应矩阵测试")
+        response_function_group = QGroupBox("系统响应")
+        response_function_layout = QVBoxLayout()
+        self.test_matrix_btn = QPushButton("系统响应矩阵")
         self.test_matrix_btn.clicked.connect(self.response_function_matrix)
-        btn_layout.addWidget(self.test_matrix_btn)
-        
+        response_function_layout.addWidget(self.test_matrix_btn)
+        response_function_group.setLayout(response_function_layout)
+        inner_layout.addWidget(response_function_group)
+
+        simulation_group = QGroupBox("模拟操作")
+        simulation_layout = QVBoxLayout()
         self.start_btn = QPushButton("开始模拟")
         self.start_btn.clicked.connect(self.start_simulation)
-        btn_layout.addWidget(self.start_btn)
+        simulation_layout.addWidget(self.start_btn)
         
         self.stop_btn = QPushButton("暂停模拟")
         self.stop_btn.clicked.connect(self.stop_simulation)
         self.stop_btn.setEnabled(False)
-        btn_layout.addWidget(self.stop_btn)
-        
+        simulation_layout.addWidget(self.stop_btn)
+        simulation_group.setLayout(simulation_layout)
+        inner_layout.addWidget(simulation_group)
+
+        data_management_group = QGroupBox("数据管理")
+        data_management_layout = QVBoxLayout()
         self.reset_btn = QPushButton("重置数据")
         self.reset_btn.clicked.connect(self.reset_data)
-        btn_layout.addWidget(self.reset_btn)
-        
+        data_management_layout.addWidget(self.reset_btn)
+
         self.export_btn = QPushButton("导出数据")
         self.export_btn.clicked.connect(self.export_data)
-        btn_layout.addWidget(self.export_btn)        
-        
-        btn_group.setLayout(btn_layout)
-        inner_layout.addWidget(btn_group)
+        data_management_layout.addWidget(self.export_btn)
+        data_management_group.setLayout(data_management_layout)
+        inner_layout.addWidget(data_management_group)       
+         
 
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)      # 关键：让内部 widget 宽度跟随
