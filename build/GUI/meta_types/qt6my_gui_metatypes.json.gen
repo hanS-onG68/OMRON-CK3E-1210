@@ -1,0 +1,38 @@
+[
+    {
+        "classes": [
+            {
+                "className": "Displayer",
+                "lineNumber": 16,
+                "object": true,
+                "qualifiedClassName": "Displayer",
+                "superClasses": [
+                    {
+                        "access": "public",
+                        "name": "QWidget"
+                    }
+                ]
+            }
+        ],
+        "inputFile": "displayer.h",
+        "outputRevision": 69
+    },
+    {
+        "classes": [
+            {
+                "className": "ZoomChartView",
+                "lineNumber": 20,
+                "object": true,
+                "qualifiedClassName": "ZoomChartView",
+                "superClasses": [
+                    {
+                        "access": "public",
+                        "name": "QChartView"
+                    }
+                ]
+            }
+        ],
+        "inputFile": "zoomchartview.h",
+        "outputRevision": 69
+    }
+]

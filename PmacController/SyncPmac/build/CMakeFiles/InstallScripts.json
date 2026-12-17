@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/app/PmacController/SyncPmac/build/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

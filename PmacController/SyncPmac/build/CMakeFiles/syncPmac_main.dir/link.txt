@@ -1,0 +1,1 @@
+/usr/bin/c++ -g -fsanitize=address -Wl,--dependency-file=CMakeFiles/syncPmac_main.dir/link.d CMakeFiles/syncPmac_main.dir/SyncPmacController.cpp.o -o syncPmac_main  /usr/lib/x86_64-linux-gnu/libssh.so.4.10.3 -lpthread -lrt

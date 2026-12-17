@@ -1,0 +1,2 @@
+/app/build/GUI/My_Gui_autogen/include/../EWIEGA46WW/moc_displayer.cpp.json
+/app/build/GUI/My_Gui_autogen/include/../EWIEGA46WW/moc_zoomchartview.cpp.json

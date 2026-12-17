@@ -1,0 +1,2 @@
+/usr/bin/ar qc libMy_Gui.a CMakeFiles/My_Gui.dir/My_Gui_autogen/mocs_compilation.cpp.o CMakeFiles/My_Gui.dir/displayer.cpp.o CMakeFiles/My_Gui.dir/zoomchartview.cpp.o
+/usr/bin/ranlib libMy_Gui.a

@@ -1,0 +1,10 @@
+/app/build/CMakeFiles/main.dir
+/app/build/CMakeFiles/edit_cache.dir
+/app/build/CMakeFiles/rebuild_cache.dir
+/app/build/CMakeFiles/main_autogen_timestamp_deps.dir
+/app/build/CMakeFiles/main_autogen.dir
+/app/build/GUI/CMakeFiles/My_Gui.dir
+/app/build/GUI/CMakeFiles/edit_cache.dir
+/app/build/GUI/CMakeFiles/rebuild_cache.dir
+/app/build/GUI/CMakeFiles/My_Gui_autogen_timestamp_deps.dir
+/app/build/GUI/CMakeFiles/My_Gui_autogen.dir

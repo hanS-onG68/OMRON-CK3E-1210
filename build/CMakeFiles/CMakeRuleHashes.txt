@@ -1,0 +1,7 @@
+# Hashes of file build rules.
+9e6fbc3df69f2d1c0a35f730f787b5fe CMakeFiles/main_autogen
+aac59a87cf6156a891b38e63b5503d5b GUI/CMakeFiles/My_Gui_autogen
+cad5d77e2db8967f397f7df41e5acca7 GUI/My_Gui_autogen/timestamp
+ad16f089622785a926a508457076cf54 GUI/meta_types/My_Gui_json_file_list.txt
+f46ddfbec3a1ad7f904b867ea36e0ab9 GUI/meta_types/qt6my_gui_metatypes.json.gen
+c39ee59b36a8b292bf6fc153ade585ee main_autogen/timestamp

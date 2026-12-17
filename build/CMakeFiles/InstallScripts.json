@@ -1,0 +1,8 @@
+{
+	"InstallScripts" : 
+	[
+		"/app/build/cmake_install.cmake",
+		"/app/build/GUI/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

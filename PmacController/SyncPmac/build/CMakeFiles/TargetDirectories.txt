@@ -1,0 +1,3 @@
+/app/PmacController/SyncPmac/build/CMakeFiles/syncPmac_main.dir
+/app/PmacController/SyncPmac/build/CMakeFiles/edit_cache.dir
+/app/PmacController/SyncPmac/build/CMakeFiles/rebuild_cache.dir

@@ -1,0 +1,18 @@
+{
+    "classes": [
+        {
+            "className": "Displayer",
+            "lineNumber": 16,
+            "object": true,
+            "qualifiedClassName": "Displayer",
+            "superClasses": [
+                {
+                    "access": "public",
+                    "name": "QWidget"
+                }
+            ]
+        }
+    ],
+    "inputFile": "displayer.h",
+    "outputRevision": 69
+}
